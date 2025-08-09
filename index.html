@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="lv">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#22d3ee">
+<title>Čūska — Mobilā Web Spēle</title>
+<style>
+  :root{--bg:#0f1220;--panel:#171a2b;--accent:#5eead4;--accent2:#22d3ee;--text:#e6e8f0;--muted:#9aa0b4}
+  *{box-sizing:border-box} html,body{height:100%;margin:0;background:linear-gradient(160deg,#0f1220,#0b0f1a);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,'Helvetica Neue',Arial}
+  #ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:env(safe-area-inset-top) 12px 12px 12px}
+  #hud{width:100%;max-width:800px;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin-bottom:8px;border-radius:16px;background:rgba(23,26,43,.6);backdrop-filter: blur(8px);border:1px solid rgba(255,255,255,.06)}
+  #hud .stat{display:flex;gap:8px;align-items:center;font-weight:600}
+  #hud .badge{padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
+  #hud button{appearance:none;border:0;border-radius:12px;padding:10px 14px;font-weight:700;color:#0b1020;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 8px 24px rgba(34,211,238,.25)}
+  #hud button.secondary{background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.12);box-shadow:none}
+  #canvasWrap{position:relative;width:100%;max-width:800px;aspect-ratio:1/1;border-radius:20px;overflow:hidden;background:radial-gradient(1200px 1200px at 20% 10%,rgba(34,211,238,.12),transparent 40%),radial-gradient(1000px 1000px at 80% 80%,rgba(94,234,212,.12),transparent 40%),var(--panel);border:1px solid rgba(255,255,255,.06)}
+  canvas{width:100%;height:100%;display:block}
+  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+  .card{pointer-events:auto;background:rgba(11,16,32,.85);backdrop-filter: blur(8px);border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:18px;max-width:90%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+  .title{font-size:20px;font-weight:800;margin:2px 0 6px}.subtitle{font-size:14px;color:var(--muted);margin:0 0 14px}
+  .actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .btn{appearance:none;border:0;border-radius:12px;padding:12px 16px;font-weight:800;color:#0b1020;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 8px 24px rgba(34,211,238,.25)}
+  .btn.ghost{background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.14);box-shadow:none}
+  .hint{margin-top:10px;color:var(--muted);font-size:12px}
+  body,#canvasWrap{overscroll-behavior:contain;touch-action:none}
+</style>
+</head>
+<body>
+<div id="ui">
+  <div id="hud">
+    <div class="stat">Punkti <span id="score" class="badge">0</span></div>
+    <div class="stat">Rekords <span id="best" class="badge">0</span></div>
+    <div class="actions">
+      <button id="pauseBtn" class="secondary" aria-label="Pauzēt">⏸ Pauze</button>
+      <button id="restartBtn" aria-label="Sākt no jauna">🔁 Restart</button>
+    </div>
+  </div>
+  <div id="canvasWrap" aria-label="Spēles laukums">
+    <canvas id="game" width="800" height="800"></canvas>
+    <div id="overlay">
+      <div class="card" id="startCard">
+        <div class="title">Čūska</div>
+        <p class="subtitle">Velc ar pirkstu (swipe) virzienā, kur vēlies doties. Apēd augli, lai augtu — un uzmanies no sienām un sevis!</p>
+        <div class="actions">
+          <button id="startBtn" class="btn">▶ Sākt spēli</button>
+        </div>
+        <div class="hint">Padoms: pievieno šo lapu sākuma ekrānam kā saīsni, lai spēlētu kā aplikāciju (PWA).</div>
+      </div>
+      <div class="card" id="gameOverCard" style="display:none">
+        <div class="title" id="goTitle">Spēle beigusies</div>
+        <p class="subtitle" id="goSubtitle">Tu ietriecās sienā.</p>
+        <div class="actions">
+          <button id="againBtn" class="btn">🔁 Spēlēt vēlreiz</button>
+          <button id="shareBtn" class="btn ghost">📤 Dalīties ar rezultātu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(()=>{}); });
+}
+</script>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game'); const ctx = canvas.getContext('2d');
+  function fitCanvas(){const dpr=Math.max(1,Math.min(2,window.devicePixelRatio||1));const r=canvas.parentElement.getBoundingClientRect();canvas.style.width=r.width+'px';canvas.style.height=r.height+'px';canvas.width=Math.round(r.width*dpr);canvas.height=Math.round(r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+  new ResizeObserver(fitCanvas).observe(document.getElementById('canvasWrap')); fitCanvas();
+  const CELL=22; let COLS=Math.floor(canvas.clientWidth/CELL); let ROWS=Math.floor(canvas.clientHeight/CELL);
+  function recomputeGrid(){COLS=Math.max(12,Math.floor(canvas.clientWidth/CELL)); ROWS=Math.max(12,Math.floor(canvas.clientHeight/CELL));}
+  window.addEventListener('resize',()=>{fitCanvas();recomputeGrid()});
+  const SPEED_BASE=6.5,SPEED_INC=0.15,MAX_SPEED=16;
+  let snake=[],dir={x:1,y:0},nextDir={x:1,y:0},food={x:10,y:10},score=0,best=Number(localStorage.getItem('snakeHighScore')||0),running=false,gameOver=false,speed=SPEED_BASE,grow=0,lastTime=0,moveAcc=0;
+  const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'); bestEl.textContent=String(best);
+  function resetGame(){recomputeGrid();snake=[];const L=6,sx=Math.floor(COLS/3),sy=Math.floor(ROWS/2);for(let i=L-1;i>=0;i--)snake.push({x:sx-i,y:sy});dir={x:1,y:0};nextDir={x:1,y:0};placeFood();score=0;speed=SPEED_BASE;grow=0;scoreEl.textContent='0';gameOver=false;}
+  function placeFood(){let t=0;do{food.x=Math.floor(Math.random()*COLS);food.y=Math.floor(Math.random()*ROWS);t++;if(t>1000)break;}while(snake.some(s=>s.x===food.x&&s.y===food.y))}
+  function setDir(nx,ny){if(nx===-dir.x&&ny===-dir.y)return; nextDir={x:nx,y:ny}}
+  let touchStart=null;const SWIPE=24;
+  canvas.addEventListener('touchstart',e=>{if(!running||e.touches.length>1)return;touchStart={x:e.touches[0].clientX,y:e.touches[0].clientY}}, {passive:true});
+  canvas.addEventListener('touchmove',e=>{if(running)e.preventDefault();if(!touchStart||e.touches.length>1)return;const dx=e.touches[0].clientX-touchStart.x,dy=e.touches[0].clientY-touchStart.y;if(Math.abs(dx)<SWIPE&&Math.abs(dy)<SWIPE)return;if(Math.abs(dx)>Math.abs(dy))setDir(dx>0?1:-1,0);else setDir(0,dy>0?1:-1);touchStart=null}, {passive:false});
+  canvas.addEventListener('touchend',()=>{touchStart=null});
+  window.addEventListener('keydown',e=>{if(e.key==='ArrowLeft')setDir(-1,0);else if(e.key==='ArrowRight')setDir(1,0);else if(e.key==='ArrowUp')setDir(0,-1);else if(e.key==='ArrowDown')setDir(0,1);else if(e.key===' ')running=!running;});
+  let audioCtx=null; function initAudio(){if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)()}
+  function playNomNom(){if(!audioCtx)return;const t0=audioCtx.currentTime;const g=audioCtx.createGain();g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(0.6,t0+0.01);g.gain.exponentialRampToValueAtTime(0.001,t0+0.28);g.connect(audioCtx.destination);
+    const noise=audioCtx.createBufferSource();const buf=audioCtx.createBuffer(1,audioCtx.sampleRate*0.3,audioCtx.sampleRate);const data=buf.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*0.5;noise.buffer=buf;const bp1=audioCtx.createBiquadFilter();bp1.type='bandpass';bp1.frequency.setValueAtTime(420,t0);bp1.frequency.exponentialRampToValueAtTime(220,t0+0.12);bp1.Q.value=12;const bp2=audioCtx.createBiquadFilter();bp2.type='bandpass';bp2.frequency.setValueAtTime(900,t0);bp2.frequency.exponentialRampToValueAtTime(600,t0+0.12);bp2.Q.value=10;noise.connect(bp1);bp1.connect(bp2);bp2.connect(g);noise.start(t0);noise.stop(t0+0.3);
+    const osc=audioCtx.createOscillator();osc.type='sine';osc.frequency.setValueAtTime(200,t0);osc.frequency.exponentialRampToValueAtTime(310,t0+0.08);const g2=audioCtx.createGain();g2.gain.setValueAtTime(0.0001,t0);g2.gain.exponentialRampToValueAtTime(0.2,t0+0.02);g2.gain.exponentialRampToValueAtTime(0.001,t0+0.18);osc.connect(g2);g2.connect(g);osc.start(t0);osc.stop(t0+0.2);}
+  function clr(){ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);ctx.save();ctx.globalAlpha=0.06;ctx.strokeStyle='#edf2f7';ctx.lineWidth=1;for(let x=0;x<=COLS;x++){ctx.beginPath();ctx.moveTo(x*CELL+0.5,0);ctx.lineTo(x*CELL+0.5,ROWS*CELL);ctx.stroke()}for(let y=0;y<=ROWS;y++){ctx.beginPath();ctx.moveTo(0,y*CELL+0.5);ctx.lineTo(COLS*CELL,y*CELL+0.5);ctx.stroke()}ctx.restore()}
+  function rr(x,y,w,h,r){const a=Math.min(r,w/2,h/2);ctx.beginPath();ctx.moveTo(x+a,y);ctx.arcTo(x+w,y,x+w,y+h,a);ctx.arcTo(x+w,y+h,x,y+h,a);ctx.arcTo(x,y+h,x,y,a);ctx.arcTo(x,y,x+w,y,a);ctx.closePath()}
+  function drawFood(){const x=food.x*CELL,y=food.y*CELL,s=CELL;const grd=ctx.createRadialGradient(x+s*0.3,y+s*0.3,2,x+s*0.6,y+s*0.6,s*0.9);grd.addColorStop(0,'#ff9a9e');grd.addColorStop(1,'#ff6a88');ctx.fillStyle=grd;rr(x+3,y+3,s-6,s-6,6);ctx.fill();ctx.save();ctx.translate(x+s*0.7,y+s*0.2);ctx.rotate(-0.6);ctx.fillStyle='#22c55e';rr(-3,-6,10,12,6);ctx.fill();ctx.restore()}
+  function drawSnake(){for(let i=0;i<snake.length;i++){const {x,y}=snake[i];const px=x*CELL,py=y*CELL,s=CELL;const g=ctx.createLinearGradient(px,py,px+s,py+s);g.addColorStop(0,'#5eead4');g.addColorStop(1,'#22d3ee');ctx.fillStyle=g;ctx.shadowColor='rgba(34,211,238,.25)';ctx.shadowBlur=i===snake.length-1?14:8;rr(px+2,py+2,s-4,s-4,6);ctx.fill();ctx.shadowBlur=0;if(i===snake.length-1){const ex=px+s/2+dir.x*4,ey=py+s/2+dir.y*4;ctx.fillStyle='#0b1020';ctx.beginPath();ctx.arc(ex-5,ey-3,2,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(ex+5,ey-3,2,0,Math.PI*2);ctx.fill()}}}
+  function tick(dt){moveAcc+=dt;const step=1/Math.min(MAX_SPEED,speed);while(moveAcc>=step){dir=nextDir;const head={...snake[snake.length-1]};head.x+=dir.x;head.y+=dir.y;if(head.x<0||head.y<0||head.x>=COLS||head.y>=ROWS)return die('Tu ietriecās sienā.');if(snake.some(s=>s.x===head.x&&s.y===head.y))return die('Tu iekoda sev pašam.');snake.push(head);if(head.x===food.x&&head.y===food.y){playNomNom();score+=10;scoreEl.textContent=String(score);best=Math.max(best,score);localStorage.setItem('snakeHighScore',String(best));bestEl.textContent=String(best);grow+=2;placeFood();speed+=0.15}if(grow>0)grow--;else snake.shift();moveAcc-=step}}
+  function die(reason){running=false;gameOver=true;document.getElementById('goTitle').textContent=`Spēle beigusies — ${score} punkti`;document.getElementById('goSubtitle').textContent=reason;document.getElementById('gameOverCard').style.display='';document.getElementById('startCard').style.display='none'}
+  function draw(){clr();drawFood();drawSnake()}
+  function loop(t){if(!lastTime)lastTime=t;const dt=Math.min(0.05,(t-lastTime)/1000);lastTime=t;if(running&&!gameOver){tick(dt);draw()}else{draw()}requestAnimationFrame(loop)} requestAnimationFrame(loop);
+  const startBtn=document.getElementById('startBtn'),startCard=document.getElementById('startCard'),gameOverCard=document.getElementById('gameOverCard'),againBtn=document.getElementById('againBtn'),shareBtn=document.getElementById('shareBtn'),restartBtn=document.getElementById('restartBtn'),pauseBtn=document.getElementById('pauseBtn');
+  function startGame(){initAudio();resetGame();running=True=false;running=true;gameOver=false;lastTime=0;moveAcc=0;startCard.style.display='none';gameOverCard.style.display='none'}
+  function restart(){startGame()} function togglePause(){if(gameOver)return;running=!running;pauseBtn.textContent=running?'⏸ Pauze':'▶ Turpināt'}
+  startBtn.addEventListener('click',startGame); restartBtn.addEventListener('click',restart);
+  document.addEventListener('click',e=>{ if(e.target===document.getElementById('againBtn')) startGame(); });
+  pauseBtn.addEventListener('click',togglePause);
+  shareBtn.addEventListener('click',async ()=>{const text=`Mans rezultāts Čūskā: ${score} punkti!`;try{ if(navigator.share){await navigator.share({text})} else if(navigator.clipboard){await navigator.clipboard.writeText(text);alert('Rezultāts iekopēts starpliktuvē!')} else {alert(text)} }catch(e){} });
+  resetGame(); draw();
+})();
+</script>
+</body>
+</html>
